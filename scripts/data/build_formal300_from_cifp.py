@@ -381,8 +381,9 @@ def ensure_pdf(row: dict[str, Any], pdf_root: Path | None, output_pdf_dir: Path,
     destination = output_pdf_dir / pdf_name
     if destination.exists():
         return destination
+    download_url = clean(row.get("pdf_url")) or official_pdf_url(cycle, pdf_name)
     try:
-        urlretrieve(official_pdf_url(cycle, pdf_name), destination)
+        urlretrieve(download_url, destination)
     except (OSError, URLError):
         if destination.exists():
             destination.unlink()

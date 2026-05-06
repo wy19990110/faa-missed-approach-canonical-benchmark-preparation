@@ -21,10 +21,12 @@ from build_formal300_from_cifp import load_cifp_index, select_missed_records
 
 
 DEFAULT_QUOTAS = {
-    "RNAV_RWY_SIMPLE": 12,
-    "RNAV_CIRCLING": 5,
-    "LOC_SIMPLE": 10,
-    "VOR_SIMPLE": 3,
+    "RNAV_RWY": 10,
+    "RNAV_CIRCLING": 4,
+    "ILS_OR_LOC": 8,
+    "LOC": 4,
+    "ILS": 2,
+    "VOR": 2,
 }
 
 
@@ -57,25 +59,100 @@ def normalized_runway(chart_name: str) -> str | None:
     return f"{int(match.group(1)):02d}{match.group(2).upper()}"
 
 
+def chart_suffix(chart_name: str) -> str | None:
+    name = chart_name.upper().strip()
+    match = re.search(r"\bRNAV \([^)]+\)\s+([YZWV])\s+RWY\b", name)
+    if match:
+        return match.group(1)
+    match = re.search(r"\b(?:ILS|LOC|VOR|NDB)(?:/DME)?\s+([YZWV])\s+RWY\b", name)
+    if match:
+        return match.group(1)
+    match = re.search(r"\b([YZWV])\s+OR\s+LOC\b", name)
+    if match:
+        return match.group(1)
+    return None
+
+
 def derive_simple_procedure_candidates(chart_name: str) -> list[tuple[str, str]]:
     name = chart_name.upper().strip()
     runway = normalized_runway(name)
+    suffix = chart_suffix(name)
     output: list[tuple[str, str]] = []
 
-    if runway and re.fullmatch(r"RNAV \(GPS\) RWY \d{1,2}", name):
-        output.append(("RNAV_RWY_SIMPLE", f"R{runway}"))
+    if runway and re.fullmatch(r"RNAV \(GPS\)(?:\s+[YZWV])?\s+RWY\s+\d{1,2}[LRC]?", name):
+        output.append(("RNAV_RWY", f"R{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("RNAV_RWY", f"R{runway}{suffix}"))
+
+    if runway and re.fullmatch(r"RNAV \(RNP\)(?:\s+[YZWV])?\s+RWY\s+\d{1,2}[LRC]?", name):
+        output.append(("RNP_RWY", f"R{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("RNP_RWY", f"R{runway}{suffix}"))
 
     circling = re.fullmatch(r"RNAV \(GPS\)-([A-Z])", name)
     if circling:
         output.append(("RNAV_CIRCLING", f"RNV-{circling.group(1)}"))
 
-    if runway and re.fullmatch(r"LOC RWY \d{1,2}", name):
-        output.append(("LOC_SIMPLE", f"L{runway}"))
+    circling_rnp = re.fullmatch(r"RNAV \(RNP\)-([A-Z])", name)
+    if circling_rnp:
+        output.append(("RNP_CIRCLING", f"RNV-{circling_rnp.group(1)}"))
 
-    if runway and re.fullmatch(r"VOR RWY \d{1,2}", name):
-        output.append(("VOR_SIMPLE", f"V{runway}"))
+    if runway and "ILS" in name and "LOC" in name:
+        output.append(("ILS_OR_LOC", f"I{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("ILS_OR_LOC", f"I{runway}{suffix}"))
 
-    return output
+    if runway and re.fullmatch(r"ILS(?:\s+[YZWV])?\s+RWY\s+\d{1,2}[LRC]?", name):
+        output.append(("ILS", f"I{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("ILS", f"I{runway}{suffix}"))
+
+    if runway and re.fullmatch(r"LOC(?:/DME)?(?:\s+[YZWV])?\s+RWY\s+\d{1,2}[LRC]?", name):
+        output.append(("LOC", f"L{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("LOC", f"L{runway}{suffix}"))
+
+    if runway and re.fullmatch(r"LOC BC(?:\s+[YZWV])?\s+RWY\s+\d{1,2}[LRC]?", name):
+        output.append(("LOC_BC", f"LBC{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("LOC_BC", f"LBC{runway}{suffix}"))
+
+    loc_bc_circling = re.fullmatch(r"LOC BC-([A-Z])", name)
+    if loc_bc_circling:
+        output.append(("LOC_BC_CIRCLING", f"LBC-{loc_bc_circling.group(1)}"))
+
+    if runway and re.fullmatch(r"VOR(?:\s+[YZWV])?\s+RWY\s+\d{1,2}[LRC]?", name):
+        output.append(("VOR", f"V{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("VOR", f"V{runway}{suffix}"))
+
+    if runway and re.fullmatch(r"VOR/DME(?:\s+[YZWV])?\s+RWY\s+\d{1,2}[LRC]?", name):
+        output.append(("VOR_DME", f"D{runway}" + (f"-{suffix}" if suffix else "")))
+        output.append(("VOR_DME", f"VD{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("VOR_DME", f"D{runway}{suffix}"))
+            output.append(("VOR_DME", f"VD{runway}{suffix}"))
+
+    vor_circling = re.fullmatch(r"VOR(?: OR GPS)?-([A-Z])", name)
+    if vor_circling:
+        output.append(("VOR_CIRCLING", f"VOR-{vor_circling.group(1)}"))
+
+    vor_dme_circling = re.fullmatch(r"VOR/DME-([A-Z])", name)
+    if vor_dme_circling:
+        output.append(("VOR_DME_CIRCLING", f"VDM-{vor_dme_circling.group(1)}"))
+
+    if runway and re.fullmatch(r"NDB(?:/DME)?(?:\s+[YZWV])?\s+RWY\s+\d{1,2}[LRC]?", name):
+        output.append(("NDB", f"N{runway}" + (f"-{suffix}" if suffix else "")))
+        if suffix:
+            output.append(("NDB", f"N{runway}{suffix}"))
+
+    seen: set[str] = set()
+    deduped: list[tuple[str, str]] = []
+    for family, proc_ident in output:
+        if proc_ident not in seen:
+            deduped.append((family, proc_ident))
+            seen.add(proc_ident)
+    return deduped
 
 
 def procedure_family_key(airport: str, procedure_family: str, chart_name: str, proc_ident: str) -> str:
@@ -144,6 +221,7 @@ def load_xml_candidates(xml_path: Path, cifp_file: Path, cycle: str) -> list[dic
                     if not chart_name or not pdf_name:
                         continue
                     derived = derive_simple_procedure_candidates(chart_name)
+                    matches = []
                     for procedure_family, proc_ident in derived:
                         if proc_ident not in proc_set_by_airport.get(airport, set()):
                             continue
@@ -151,29 +229,33 @@ def load_xml_candidates(xml_path: Path, cifp_file: Path, cycle: str) -> list[dic
                         missed = select_missed_records(records, None, proc_ident)
                         if not missed:
                             continue
-                        chart_id = f"{airport}_{proc_ident}"
-                        candidates.append({
-                            "chart_id": chart_id,
-                            "airport": airport,
-                            "proc_ident": proc_ident,
-                            "chart_name": chart_name,
-                            "pdf_name": pdf_name,
-                            "pdf_url": f"https://aeronav.faa.gov/d-tpp/{cycle}/{pdf_name}",
-                            "cycle": cycle,
-                            "state": state_id,
-                            "city": city_name,
-                            "volume": volume,
-                            "airport_name": airport_name,
-                            "procedure_family": procedure_family,
-                            "exact_proc_key": f"{airport}|{proc_ident}",
-                            "procedure_family_key": procedure_family_key(airport, procedure_family, chart_name, proc_ident),
-                            "source": "faa_d_tpp_xml_plus_faa_cifp",
-                            "sample_role": "cross_cycle_ood_pilot_only_not_formal_leaderboard",
-                            "leg_count": len(missed),
-                            "has_holding": any(item["terminator"] in {"HA", "HF", "HM"} for item in missed),
-                            "terminator_sequence": [item["terminator"] for item in missed],
-                            "raw_cifp_record_count": len(records),
-                        })
+                        matches.append((procedure_family, proc_ident, records, missed))
+                    if len(matches) != 1:
+                        continue
+                    procedure_family, proc_ident, records, missed = matches[0]
+                    chart_id = f"{airport}_{proc_ident}"
+                    candidates.append({
+                        "chart_id": chart_id,
+                        "airport": airport,
+                        "proc_ident": proc_ident,
+                        "chart_name": chart_name,
+                        "pdf_name": pdf_name,
+                        "pdf_url": f"https://aeronav.faa.gov/d-tpp/{cycle}/{pdf_name}",
+                        "cycle": cycle,
+                        "state": state_id,
+                        "city": city_name,
+                        "volume": volume,
+                        "airport_name": airport_name,
+                        "procedure_family": procedure_family,
+                        "exact_proc_key": f"{airport}|{proc_ident}",
+                        "procedure_family_key": procedure_family_key(airport, procedure_family, chart_name, proc_ident),
+                        "source": "faa_d_tpp_xml_plus_faa_cifp",
+                        "sample_role": "cross_cycle_ood_pilot_only_not_formal_leaderboard",
+                        "leg_count": len(missed),
+                        "has_holding": any(item["terminator"] in {"HA", "HF", "HM"} for item in missed),
+                        "terminator_sequence": [item["terminator"] for item in missed],
+                        "raw_cifp_record_count": len(records),
+                    })
     return candidates
 
 
