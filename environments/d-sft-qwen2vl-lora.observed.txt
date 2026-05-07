@@ -1,0 +1,22 @@
+# Observed D-SFT Qwen2-VL LoRA environment.
+# This is not a complete conda export or pip freeze.
+
+python=3.11.15 Anaconda
+torch==2.6.0+cu124
+transformers==5.5.4
+peft==0.19.1
+bitsandbytes==0.49.2
+Pillow==11.1.0
+jsonschema==4.26.0
+
+cuda_available=true
+observed_gpu=NVIDIA GeForce RTX 4060 Laptop GPU
+observed_peak_memory_gb=7.1405
+
+base_model=Qwen/Qwen2-VL-2B-Instruct
+base_model_revision=895c3a49bc3fa70a340399125c650a463535e71c
+load_in_4bit=true
+bnb_4bit_quant_type=nf4
+bnb_4bit_use_double_quant=true
+device_map=auto
+compute_dtype=float16

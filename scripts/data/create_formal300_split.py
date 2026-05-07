@@ -148,20 +148,111 @@ def distribution_table(assignments: dict[str, list[dict[str, Any]]]) -> list[dic
 
 def split_items(rows: list[dict[str, Any]]) -> list[dict[str, str]]:
     return [
-        {"sample_id": row["sample_id"], "chart_id": row["chart_id"], "pdf_file": row["pdf_file"]}
+        {
+            "sample_id": row["sample_id"],
+            "chart_id": row["chart_id"],
+            "pdf_file": row.get("pdf_file") or Path(str(row.get("pdf_path", ""))).name,
+        }
         for row in sorted(rows, key=lambda item: item["sample_id"])
     ]
+
+
+def normalize_release_row(row: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(row)
+    normalized["dataset_split"] = row.get("final_release_split") or row.get("dataset_split")
+    normalized["previous_dataset_split"] = row.get("original_split")
+    normalized["procedure_type"] = row.get("procedure_kind") or row.get("procedure_type")
+    normalized["leg_count"] = row.get("ma_leg_count") or row.get("source_ma_leg_count")
+    normalized["pdf_file"] = row.get("pdf_file") or Path(str(row.get("pdf_path", ""))).name
+    return normalized
+
+
+def write_release_split_outputs(release_manifest: Path, output_dir: Path) -> dict[str, Any]:
+    rows = [normalize_release_row(row) for row in read_jsonl(release_manifest)]
+    assignments: dict[str, list[dict[str, Any]]] = {split: [] for split in ["core_train", "val", "test"]}
+    for row in rows:
+        split = row.get("dataset_split")
+        if split not in assignments:
+            raise ValueError(f"{release_manifest}: unsupported final_release_split for {row.get('chart_id')}: {split}")
+        assignments[split].append(row)
+
+    airport_sets = {split: {row["airport"] for row in split_rows} for split, split_rows in assignments.items()}
+    airport_overlap = {
+        f"{left}_vs_{right}": sorted(airport_sets[left] & airport_sets[right])
+        for index, left in enumerate(assignments)
+        for right in list(assignments)[index + 1 :]
+    }
+    split_json = {
+        "status": "release_split_from_manifest",
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "candidate_id": "formal300_50_200_50_seed20260437",
+        "source_manifest": str(release_manifest),
+        "model_result_inputs_used": False,
+        "no_score_based_selection": True,
+        "split_counts": {split: len(split_rows) for split, split_rows in assignments.items()},
+        "split_policy": {
+            "targets": {"core_train": 50, "val": 50, "test": 200},
+            "airport_grouping": "All samples from the same airport are assigned to one split.",
+            "note": "This mode republishes the frozen release split already stored in final_release_split.",
+        },
+        "splits": {split: split_items(split_rows) for split, split_rows in assignments.items()},
+    }
+    audit = {
+        "candidate_id": split_json["candidate_id"],
+        "created_at_utc": split_json["created_at_utc"],
+        "source_manifest": str(release_manifest),
+        "global_counts": {
+            "samples": len(rows),
+            **{key: counter_dict(rows, key) for key in STRATIFY_KEYS},
+            "previous_dataset_split": counter_dict(rows, "previous_dataset_split"),
+        },
+        "split_distributions": {
+            split: {
+                "samples": len(split_rows),
+                **{key: counter_dict(split_rows, key) for key in STRATIFY_KEYS},
+            }
+            for split, split_rows in assignments.items()
+        },
+        "airport_overlap": airport_overlap,
+        "release_readiness_note": "Use the frozen release manifest for scoring. Regenerating a new split requires the pre-release construction inputs.",
+    }
+
+    candidate_rows = []
+    for row in sorted(rows, key=lambda item: item["sample_id"]):
+        updated = dict(row)
+        updated["split_candidate_id"] = split_json["candidate_id"]
+        updated["split_candidate_policy"] = "frozen_release_split_from_manifest"
+        candidate_rows.append(updated)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    write_json(output_dir / "splits_50_200_50_seed20260437.json", split_json)
+    write_json(output_dir / "split_audit_50_200_50_seed20260437.json", audit)
+    write_jsonl(output_dir / "sample_manifest_50_200_50_seed20260437.jsonl", candidate_rows)
+    write_csv(output_dir / "split_distribution_50_200_50_seed20260437.csv", distribution_table(assignments))
+    return split_json
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Create a score-blind formal300 split candidate.")
     parser.add_argument("--formal300-dir", type=Path, default=DEFAULT_FORMAL300_DIR)
+    parser.add_argument("--release-manifest", type=Path, default=None, help="Use an already frozen release manifest with final_release_split.")
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--seed-start", type=int, default=20260430)
     parser.add_argument("--search-count", type=int, default=300)
     args = parser.parse_args()
 
+    if args.release_manifest:
+        result = write_release_split_outputs(args.release_manifest, args.output_dir)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+
     formal_dir = args.formal300_dir
+    fallback_release_manifest = formal_dir / "formal300_release_manifest.jsonl"
+    if fallback_release_manifest.exists() and not (formal_dir / "sample_manifest.jsonl").exists():
+        result = write_release_split_outputs(fallback_release_manifest, args.output_dir)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+
     rows = read_jsonl(formal_dir / "sample_manifest.jsonl")
     leg_counts = load_leg_counts(formal_dir / "challenge_tags.jsonl")
     for row in rows:

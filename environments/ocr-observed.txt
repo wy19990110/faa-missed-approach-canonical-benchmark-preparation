@@ -1,0 +1,19 @@
+# Observed OCR environments for model-running experiments.
+# This is not an install lock file.
+
+[OCR-1 PaddleOCR]
+paddleocr==3.5.0
+paddlepaddle==3.2.2
+ocr_version=PP-OCRv5
+det_model=PP-OCRv5_server_det
+rec_model=en_PP-OCRv5_mobile_rec
+lang=en
+line_ordering_rule=paddleocr_engine_returned_rec_texts_order
+
+[OCR-2 Tesseract]
+tesseract_binary=5.5.0.20241111
+pytesseract==0.3.13
+lang=eng
+oem=3
+psm=6
+line_ordering_rule=block_par_line_word_order_from_tesseract_tsv

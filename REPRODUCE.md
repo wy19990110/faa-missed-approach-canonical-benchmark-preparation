@@ -33,6 +33,46 @@ PowerShell equivalent:
 $env:DATASET_ROOT="C:\path\to\NIPS-AIP-Dataset-v1.0-draft"
 ```
 
+## One-Command Quickstart
+
+Validate the dataset mount and self-score a few formal test references:
+
+```bash
+python scripts/run_quickstart.py \
+  --dataset-root "$DATASET_ROOT" \
+  --output-dir outputs/quickstart
+```
+
+PowerShell:
+
+```powershell
+python scripts/run_quickstart.py `
+  --dataset-root $env:DATASET_ROOT `
+  --output-dir outputs/quickstart
+```
+
+The self-score path uses released targets as predictions, so the reported
+accuracy should be `1.0`. This is a wiring check, not a model result.
+
+## Validate Dataset Mount
+
+```bash
+python scripts/validators/validate_dataset_mount.py \
+  --root "$DATASET_ROOT" \
+  --validate-target-json \
+  --check-manifest-paths \
+  --output outputs/dataset_mount_report.json
+```
+
+Optional full checksum validation can be slow because the release contains
+images and PDFs:
+
+```bash
+python scripts/validators/validate_dataset_mount.py \
+  --root "$DATASET_ROOT" \
+  --check-checksums
+```
+
 ## Validate Canonical JSON
 
 Validate one target:
@@ -51,6 +91,14 @@ python scripts/validators/validate_canonical_json.py \
   --input predictions.jsonl
 ```
 
+Validate the released combined JSON array:
+
+```bash
+python scripts/validators/validate_canonical_json.py \
+  --schema schemas/missed_approach_leg.schema.json \
+  --input "$DATASET_ROOT/formal300/targets/canonical_proxy_gt_combined.json"
+```
+
 ## Score One Prediction
 
 ```bash
@@ -66,11 +114,113 @@ The default schema and comparison policy are included in this repository:
 - `schemas/missed_approach_leg.schema.json`
 - `benchmark/formal300/comparison_policy_v2.jsonl`
 
-## Recreate the 50/200/50 Split
+## Score a Formal300 Prediction Set
 
-The split generator expects a formal300 construction directory containing
-`sample_manifest.jsonl` and `challenge_tags.jsonl` from the pre-release
-construction stage:
+`scripts/eval/score_formal300.py` accepts a directory of `CHART_ID.json`
+files, a JSONL file, a JSON list, or a single JSON prediction object. Score the
+formal test split with:
+
+```bash
+python scripts/eval/score_formal300.py \
+  --dataset-root "$DATASET_ROOT" \
+  --predictions path/to/predictions_or_prediction_dir \
+  --split test \
+  --output-jsonl outputs/formal300_test_scores.jsonl \
+  --summary-json outputs/formal300_test_summary.json
+```
+
+Run a complete self-score of the released test references:
+
+```bash
+python scripts/eval/score_formal300.py \
+  --dataset-root "$DATASET_ROOT" \
+  --predictions "$DATASET_ROOT/formal300/targets/canonical_proxy_gt" \
+  --split test \
+  --output-jsonl outputs/formal300_test_self_scores.jsonl \
+  --summary-json outputs/formal300_test_self_summary.json
+```
+
+Missing or invalid predictions receive zero correct fields for the affected
+chart and are counted in the summary.
+
+## Experiment Layers
+
+This repository directly runs deterministic validation, scoring, and dataset
+construction checks. OCR baselines, open VLM inference, closed-model inference,
+and D-SFT training are method-specific layers that must output canonical JSON
+predictions before using the scorer. See `docs/experiment_entrypoints.md` and
+`ENVIRONMENTS.md`. OCR/model artifact boundaries, download sources, and
+observed method environments are summarized in
+`docs/model_and_ocr_artifacts.md`.
+
+## D-SFT LoRA Training and Inference
+
+The complete LoRA training entry point is in the dataset package:
+
+```bash
+python "$DATASET_ROOT/scripts/reproducibility_helpers/d_sft_train_qwen2vl_lora.py" \
+  --config "$DATASET_ROOT/sft/configs/d_sft_training_config.a6000.json" \
+  --output-root /path/to/d_sft_training_run \
+  --run-id d_sft_train500_dev100
+```
+
+Run a smaller wiring check with `--dry-run`. The command requires a GPU model
+environment and the Qwen2-VL base model. The observed base model is:
+
+```bash
+huggingface-cli download Qwen/Qwen2-VL-2B-Instruct \
+  --revision 895c3a49bc3fa70a340399125c650a463535e71c \
+  --local-dir /path/to/Qwen2-VL-2B-Instruct
+```
+
+If using a local download instead of the Hugging Face cache, copy the dataset
+config to an untracked local file and set `model.base_model_id` to that local
+directory.
+
+Exact checkpoint inference uses the LoRA adapter artifact included in this
+repository:
+
+- `artifacts/d_sft_qwen2vl_lora_checkpoint-final_release_v1.zip`
+- SHA256: `EA21A19B9813F00DA5D633D4D31FB4C45276EEB56658A5DF076BCA9DF081EC09`
+
+Prepare the formal300 image manifest:
+
+```bash
+python scripts/models/prepare_d_sft_inference_manifest.py \
+  --dataset-root "$DATASET_ROOT" \
+  --split test \
+  --output outputs/d_sft_formal300_test_manifest.jsonl
+```
+
+Then run the dataset helper with explicit paths:
+
+```bash
+python "$DATASET_ROOT/scripts/reproducibility_helpers/d_sft_infer_qwen2vl_lora.py" \
+  --config "$DATASET_ROOT/sft/configs/d_sft_inference_config.a6000.json" \
+  --checkpoint /path/to/extracted/d_sft_qwen2vl_lora_checkpoint-final_release_v1 \
+  --manifest outputs/d_sft_formal300_test_manifest.jsonl \
+  --schema schemas/missed_approach_leg.schema.json \
+  --output-root /path/to/d_sft_inference_run \
+  --run-id d_sft_formal300_test
+```
+
+Score the resulting canonical prediction directory or JSONL with
+`scripts/eval/score_formal300.py`.
+
+## Recreate or Audit the 50/200/50 Split
+
+With only the released dataset mounted, republish the frozen split from the
+release manifest and write the same audit-style outputs:
+
+```bash
+python scripts/data/create_formal300_split.py \
+  --release-manifest "$DATASET_ROOT/manifests/formal300_release_manifest.jsonl" \
+  --output-dir outputs/split_from_release_manifest
+```
+
+Maintainers who also have the pre-release construction inputs can regenerate a
+new score-blind candidate from a formal300 construction directory containing
+`sample_manifest.jsonl` and `challenge_tags.jsonl`:
 
 ```bash
 python scripts/data/create_formal300_split.py \

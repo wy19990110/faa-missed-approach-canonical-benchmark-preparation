@@ -12,3 +12,5 @@ venv/
 *.tar
 *.tar.gz
 *.7z
+!/artifacts/
+!/artifacts/*.zip

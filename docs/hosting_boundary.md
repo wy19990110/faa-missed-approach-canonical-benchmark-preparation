@@ -27,9 +27,11 @@ The code host should contain:
 - canonical schema and validation helpers;
 - scorer and comparison policy files;
 - reproduction documentation;
+- the small optional D-SFT LoRA adapter artifact used for exact checkpoint
+  inference;
 - small examples if needed.
 
-The code repository should not contain large data files, server exports, local
+The code repository should not contain dataset archives, server exports, local
 paths, hosting-account metadata, personal names, or private service tokens.
 
 ## Why Separate Them
@@ -37,4 +39,5 @@ paths, hosting-account metadata, personal names, or private service tokens.
 The split makes review simpler: reviewers can cite and inspect the code without
 downloading the full data archive, while the dataset host remains the source of
 record for data files, checksums, Croissant metadata, and long-term preservation.
-
+The LoRA adapter is kept in the code repository only because it is a small
+method artifact and avoids a third hosting surface.
